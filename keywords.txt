@@ -1,0 +1,77 @@
+#######################################
+# Syntax Coloring Map for STC42A
+#######################################
+
+#######################################
+# Datatypes (KEYWORD1)
+#######################################
+
+STC42A	KEYWORD1
+STC42A_Measurement	KEYWORD1
+STC42A_Status	KEYWORD1
+
+#######################################
+# Methods and Functions (KEYWORD2)
+#######################################
+
+begin	KEYWORD2
+startContinuousMeasurement	KEYWORD2
+startSingleMeasurement	KEYWORD2
+measureSingleShot	KEYWORD2
+readMeasurement	KEYWORD2
+stopMeasurement	KEYWORD2
+compensateHumidityWithSHT	KEYWORD2
+compensateTemperatureWithSHT	KEYWORD2
+useSHTCompensation	KEYWORD2
+enableManualHumidityCompensation	KEYWORD2
+setHumidity	KEYWORD2
+enableManualTemperatureCompensation	KEYWORD2
+setTemperature	KEYWORD2
+enablePressureCompensation	KEYWORD2
+setPressure	KEYWORD2
+enableLowPowerMode	KEYWORD2
+exitLowPowerMode	KEYWORD2
+setAlertUpperThreshold	KEYWORD2
+setAlertLowerThreshold	KEYWORD2
+disableAlerts	KEYWORD2
+performForcedRecalibration	KEYWORD2
+enableAutomaticSelfCalibration	KEYWORD2
+disableAutomaticSelfCalibration	KEYWORD2
+enterSleepMode	KEYWORD2
+exitSleepMode	KEYWORD2
+softReset	KEYWORD2
+readProductNumber	KEYWORD2
+readProductInfo	KEYWORD2
+readSHTSerialNumber	KEYWORD2
+setScaleFactor	KEYWORD2
+scaleFactor	KEYWORD2
+h2TicksToVolPercent	KEYWORD2
+h2VolPercentToTicks	KEYWORD2
+ticksToHumidity	KEYWORD2
+humidityToTicks	KEYWORD2
+ticksToTemperature	KEYWORD2
+temperatureToTicks	KEYWORD2
+crc8	KEYWORD2
+errorToString	KEYWORD2
+
+#######################################
+# Constants (LITERAL1)
+#######################################
+
+STC42A_I2C_ADDR_DEFAULT	LITERAL1
+STC42A_I2C_ADDR_39K	LITERAL1
+STC42A_I2C_ADDR_18K	LITERAL1
+STC42A_OK	LITERAL1
+STC42A_ERR_I2C_WRITE	LITERAL1
+STC42A_ERR_I2C_READ	LITERAL1
+STC42A_ERR_CRC	LITERAL1
+STC42A_ERR_NO_DATA	LITERAL1
+STC42A_ERR_BAD_ARG	LITERAL1
+STC42A_STATUS_SHT_COMM_ERROR	LITERAL1
+STC42A_STATUS_RANGE_ERROR	LITERAL1
+STC42A_STATUS_MEAS_ERROR	LITERAL1
+STC42A_STATUS_VDD_ERROR	LITERAL1
+STC42A_STATUS_NO_BASELINE	LITERAL1
+STC42A_STATUS_MEMORY_ERROR	LITERAL1
+STC42A_STATUS_BASELINE_ERROR	LITERAL1
+STC42A_STATUS_BASELINE_WARN	LITERAL1

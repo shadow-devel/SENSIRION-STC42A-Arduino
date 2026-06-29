@@ -1,0 +1,13 @@
+# macOS
+.DS_Store
+
+# Editor / IDE cruft
+*~
+.vscode/
+
+# C/C++ build artifacts
+*.o
+*.a
+*.elf
+*.hex
+build/

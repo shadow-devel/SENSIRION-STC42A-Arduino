@@ -10,7 +10,7 @@
  *
  * Expected Serial Monitor output (115200 baud), once per second:
  *
- *   STC42A found. Product 0x08030103  Serial 0x0000A1B2C3D4E5F6
+ *   STC42A found. Product 0x08030103  Serial 12345678
  *   H2: 0.02 vol%  T: 24.86 C  RH: 41.3 %  P: 1013 hPa  status: 0x0000
  *   H2: 0.01 vol%  T: 24.88 C  RH: 41.2 %  P: 1013 hPa  status: 0x0000
  *   ...
@@ -21,9 +21,35 @@
 
 STC42A sensor;  // default I2C address 0x29
 
+const uint32_t INTERVAL_MS = 1000;                   // sample once per second
+const uint32_t NO_DATA_LIMIT_MS = 3 * INTERVAL_MS;   // then assume a fault
+uint32_t lastSampleMs = 0;
+
+// Configure compensation and start measuring. Also used to recover from a fault:
+// a sensor reset clears the compensation settings as well as the measurement.
+void startSensor() {
+  sensor.stopMeasurement();  // the setup commands are not allowed while measuring
+
+  // Tell the STC42A to pull RH and T from the on-board SHT41A-AD1B itself.
+  // (Compensation must be configured BEFORE starting the measurement.)
+  STC42A_Status status = sensor.useSHTCompensation();
+
+  // Optionally provide ambient pressure for best accuracy (defaults to 1013 hPa).
+  if (status == STC42A_OK) status = sensor.enablePressureCompensation();
+  if (status == STC42A_OK) status = sensor.setPressure(1013.0f);
+
+  if (status == STC42A_OK) status = sensor.startContinuousMeasurement(INTERVAL_MS);
+  if (status != STC42A_OK) {
+    Serial.print("Sensor setup failed: ");
+    Serial.println(STC42A::errorToString(status));
+  }
+  lastSampleMs = millis();
+}
+
 void setup() {
   Serial.begin(115200);
-  while (!Serial) { /* wait for USB serial on native-USB boards */ }
+  // Wait up to 3 s for USB serial, then carry on so it also runs without a PC.
+  for (uint32_t t0 = millis(); !Serial && millis() - t0 < 3000;) delay(10);
 
   Wire.begin(SDA, SCL);  // XIAO I2C: D4=SDA, D5=SCL (resolved by the board's macros)
   Wire.setClock(100000); // 100 kHz Standard-mode (raise to 400000 if wiring allows)
@@ -35,29 +61,30 @@ void setup() {
 
   uint32_t product;
   uint64_t serial;
-  sensor.readProductInfo(product, serial);
-  Serial.print("STC42A found. Product 0x");
-  Serial.print(product, HEX);
-  Serial.print("  Serial 0x");
-  printHex64(serial);
-  Serial.println();
+  if (sensor.readProductInfo(product, serial) == STC42A_OK) {
+    Serial.print("STC42A found. Product 0x");
+    Serial.print(product, HEX);
+    Serial.print("  Serial ");
+    printSerialNumber(serial);
+    Serial.println();
+  } else {
+    Serial.println("STC42A found, but reading its product info failed.");
+  }
 
-  // Tell the STC42A to pull RH and T from the on-board SHT41A-AD1B itself.
-  // (Compensation must be configured BEFORE starting the measurement.)
-  sensor.useSHTCompensation();
-
-  // Optionally provide ambient pressure for best accuracy (defaults to 1013 hPa).
-  sensor.enablePressureCompensation();
-  sensor.setPressure(1013.0f);
-
-  // Start sampling once per second (1000 ms).
-  sensor.startContinuousMeasurement(1000);
+  startSensor();
 }
 
 void loop() {
   STC42A_Measurement m;
   STC42A_Status status = sensor.readMeasurement(m);
 
+  if (status != STC42A_OK && millis() - lastSampleMs > NO_DATA_LIMIT_MS) {
+    // A missing sample now and then is normal; a long gap is not. The sensor has
+    // probably reset or lost power, so set it up again.
+    Serial.println("No data from the sensor - restarting it.");
+    startSensor();
+    return;
+  }
   if (status == STC42A_ERR_NO_DATA) {
     // No fresh sample yet; poll again shortly.
     delay(50);
@@ -69,6 +96,7 @@ void loop() {
     delay(1000);
     return;
   }
+  lastSampleMs = millis();
 
   Serial.print("H2: ");   Serial.print(m.h2, 2);          Serial.print(" vol%  ");
   Serial.print("T: ");    Serial.print(m.temperature, 2); Serial.print(" C  ");
@@ -84,12 +112,14 @@ void loop() {
     Serial.println("  ! status flag set - reading may be unreliable");
   }
 
-  delay(1000);  // match the 1 Hz sampling interval
+  delay(INTERVAL_MS);  // match the sampling interval
 }
 
-// Helper: print a 64-bit value as 16 hex digits (Serial.print can't do 64-bit).
-void printHex64(uint64_t value) {
-  for (int shift = 60; shift >= 0; shift -= 4) {
-    Serial.print((int)((value >> shift) & 0xF), HEX);
+// Helper: the 64-bit serial number holds 8 ASCII characters, first one on top.
+void printSerialNumber(uint64_t value) {
+  for (int shift = 56; shift >= 0; shift -= 8) {
+    char c = (char)((value >> shift) & 0xFF);
+    if (c == 0) continue;  // unused position
+    Serial.print((c >= 32 && c < 127) ? c : '?');
   }
 }

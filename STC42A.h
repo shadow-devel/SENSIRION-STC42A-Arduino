@@ -75,11 +75,14 @@ enum STC42A_Status : uint8_t {
 // ---------------------------------------------------------------------------
 struct STC42A_Measurement {
   float    h2;           // H2 concentration [vol%]
-  float    temperature;  // internal temperature used for compensation [degC]
+  float    temperature;  // T used for absolute-humidity compensation [degC]: the SHT
+                         // value, the last setTemperature() value, or (default)
+                         // the internal sensor
   float    humidity;     // relative humidity used for compensation [%RH]
   float    pressure;     // pressure used for compensation [hPa]
   uint16_t status;       // raw status word (see STC42A_STATUS_* masks)
-  uint16_t scaleFactor;  // raw scale factor (SF), bits 0..11
+  uint16_t scaleFactor;  // raw scale factor (SF), bits 0..11. If 0, h2 was
+                         // computed with the last known SF instead
 };
 
 class STC42A {
@@ -88,14 +91,17 @@ class STC42A {
   explicit STC42A(uint8_t address = STC42A_I2C_ADDR_DEFAULT);
 
   // Bind to a TwoWire bus and probe the sensor by reading its product number.
+  // Wakes the sensor, leaves low-power mode and stops any running measurement
+  // first, so it also works after an MCU-only reset.
   // Call Wire.begin() (optionally with custom pins) BEFORE this.
   // Returns true if an STC42A responded with the expected product ID.
   bool begin(TwoWire &wire = Wire);
 
   // ---- Measurement control (Section 3.4.1 - 3.4.3) ----
   // Start continuous measurement. intervalMs is the sampling period in
-  // milliseconds (1000..65535). Values below 1000 are clamped to 1000.
-  STC42A_Status startContinuousMeasurement(uint16_t intervalMs = 1000);
+  // milliseconds; values outside 1000..65535 are clamped to that range.
+  // Blocks ~80 ms, because the sensor accepts no commands while starting.
+  STC42A_Status startContinuousMeasurement(uint32_t intervalMs = 1000);
   // Trigger a single measurement (argument 0). Data is ready after ~78 ms.
   STC42A_Status startSingleMeasurement();
   // Convenience: start a single measurement, wait, then read it back.
@@ -112,6 +118,8 @@ class STC42A {
   STC42A_Status useSHTCompensation();             // both of the above
 
   // ---- Manual environmental compensation (Sections 3.4.5 / 3.4.6) ----
+  // The setters return STC42A_ERR_BAD_ARG, and send nothing, for NaN or values
+  // outside -6..119 %RH, -45..130 degC or 500..1200 hPa.
   STC42A_Status enableManualHumidityCompensation();
   STC42A_Status setHumidity(float relativeHumidity);     // %RH
   STC42A_Status enableManualTemperatureCompensation();
@@ -122,12 +130,15 @@ class STC42A {
   // ---- Low-power mode & alert thresholds (Section 3.4.4) ----
   STC42A_Status enableLowPowerMode();
   STC42A_Status exitLowPowerMode();
+  // Thresholds are in vol%; exactly 0 disables that side. Values that cannot be
+  // encoded (about -20..60 vol% at SF 40) return STC42A_ERR_BAD_ARG.
   STC42A_Status setAlertUpperThreshold(float h2VolPercent);
   STC42A_Status setAlertLowerThreshold(float h2VolPercent);
   STC42A_Status disableAlerts();   // clear both thresholds (0x0000)
 
   // ---- Calibration (Sections 3.4.7 / 3.4.8) ----
   // Apply a forced recalibration to a known reference (default 0 vol% H2).
+  // The reference must be 0..40 vol%, otherwise STC42A_ERR_BAD_ARG is returned.
   STC42A_Status performForcedRecalibration(float referenceVolPercent = 0.0f);
   STC42A_Status enableAutomaticSelfCalibration();
   STC42A_Status disableAutomaticSelfCalibration();
@@ -139,6 +150,7 @@ class STC42A {
 
   // ---- Sensor information (Sections 3.4.11 / 3.4.12) ----
   STC42A_Status readProductNumber(uint32_t &productNumber);
+  // serialNumber holds 8 ASCII characters, first character in the top byte.
   STC42A_Status readProductInfo(uint32_t &productNumber, uint64_t &serialNumber);
   STC42A_Status readSHTSerialNumber(uint32_t &serialNumber);
 
@@ -167,6 +179,7 @@ class STC42A {
 
   STC42A_Status _sendCommand(uint16_t cmd);
   STC42A_Status _sendCommandWithArg(uint16_t cmd, uint16_t arg);
+  STC42A_Status _setAlertThreshold(uint16_t cmd, float h2VolPercent);
   STC42A_Status _readWords(uint16_t *words, uint8_t count);
   STC42A_Status _readCommand(uint16_t cmd, uint16_t *words, uint8_t count,
                              uint16_t delayMs);

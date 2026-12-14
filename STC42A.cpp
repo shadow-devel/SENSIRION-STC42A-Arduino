@@ -37,6 +37,16 @@ static const uint16_t CMD_GET_SHT_SERIAL         = 0x2A01;
 static const uint8_t GENERAL_CALL_ADDRESS = 0x00;
 static const uint8_t SOFT_RESET_COMMAND   = 0x06;
 
+// The sensor only ACKs again once the previous command has finished (Section
+// 3.2). Most commands take < 1 ms (Table 12); starting a measurement ~78 ms.
+static const unsigned int COMMAND_TIME_US = 1000;
+static const uint16_t MEASUREMENT_TIME_MS = 80;
+
+// True if value lies within [low, high]. NaN and infinities return false.
+static bool inRange(float value, float low, float high) {
+  return value >= low && value <= high;
+}
+
 // ---------------------------------------------------------------------------
 // Construction / lifecycle
 // ---------------------------------------------------------------------------
@@ -45,6 +55,14 @@ STC42A::STC42A(uint8_t address)
 
 bool STC42A::begin(TwoWire &wire) {
   _wire = &wire;
+
+  // After an MCU-only reset the sensor may still be asleep, in low-power mode or
+  // measuring, and Read Product Info is not executed while measuring (Table 12).
+  // Bring it back to idle first. Failures are ignored: the read below decides.
+  exitSleepMode();
+  exitLowPowerMode();
+  stopMeasurement();
+
   uint32_t productNumber = 0;
   if (readProductNumber(productNumber) != STC42A_OK) {
     return false;
@@ -56,9 +74,13 @@ bool STC42A::begin(TwoWire &wire) {
 // ---------------------------------------------------------------------------
 // Measurement control
 // ---------------------------------------------------------------------------
-STC42A_Status STC42A::startContinuousMeasurement(uint16_t intervalMs) {
-  if (intervalMs < 1000) intervalMs = 1000;  // datasheet lower limit
-  return _sendCommandWithArg(CMD_START_MEASUREMENT, intervalMs);
+STC42A_Status STC42A::startContinuousMeasurement(uint32_t intervalMs) {
+  if (intervalMs < 1000) intervalMs = 1000;    // datasheet lower limit
+  if (intervalMs > 65535) intervalMs = 65535;  // datasheet upper limit
+  STC42A_Status status =
+      _sendCommandWithArg(CMD_START_MEASUREMENT, (uint16_t)intervalMs);
+  if (status == STC42A_OK) delay(MEASUREMENT_TIME_MS);
+  return status;
 }
 
 STC42A_Status STC42A::startSingleMeasurement() {
@@ -68,7 +90,7 @@ STC42A_Status STC42A::startSingleMeasurement() {
 STC42A_Status STC42A::measureSingleShot(STC42A_Measurement &m) {
   STC42A_Status status = startSingleMeasurement();
   if (status != STC42A_OK) return status;
-  delay(80);  // measurement duration tME ~= 78 ms
+  delay(MEASUREMENT_TIME_MS);  // measurement duration tME ~= 78 ms
   return readMeasurement(m);
 }
 
@@ -118,6 +140,8 @@ STC42A_Status STC42A::enableManualHumidityCompensation() {
 }
 
 STC42A_Status STC42A::setHumidity(float relativeHumidity) {
+  // Encodable range; the sensor itself clips to 0..100 %RH (Section 3.5).
+  if (!inRange(relativeHumidity, -6.0f, 119.0f)) return STC42A_ERR_BAD_ARG;
   return _sendCommandWithArg(CMD_SET_HUMIDITY, humidityToTicks(relativeHumidity));
 }
 
@@ -126,6 +150,8 @@ STC42A_Status STC42A::enableManualTemperatureCompensation() {
 }
 
 STC42A_Status STC42A::setTemperature(float temperatureC) {
+  // Encodable range; the sensor itself clips to -42.5..+107.5 degC.
+  if (!inRange(temperatureC, -45.0f, 130.0f)) return STC42A_ERR_BAD_ARG;
   return _sendCommandWithArg(CMD_SET_TEMPERATURE, temperatureToTicks(temperatureC));
 }
 
@@ -134,10 +160,9 @@ STC42A_Status STC42A::enablePressureCompensation() {
 }
 
 STC42A_Status STC42A::setPressure(float pressureHpa) {
-  long ticks = lround(pressureHpa);  // pressure input tick == hPa
-  if (ticks < 0) ticks = 0;
-  if (ticks > 65535) ticks = 65535;
-  return _sendCommandWithArg(CMD_SET_PRESSURE, (uint16_t)ticks);
+  if (!inRange(pressureHpa, 500.0f, 1200.0f)) return STC42A_ERR_BAD_ARG;
+  // pressure input tick == hPa
+  return _sendCommandWithArg(CMD_SET_PRESSURE, (uint16_t)lround(pressureHpa));
 }
 
 // ---------------------------------------------------------------------------
@@ -152,13 +177,11 @@ STC42A_Status STC42A::exitLowPowerMode() {
 }
 
 STC42A_Status STC42A::setAlertUpperThreshold(float h2VolPercent) {
-  return _sendCommandWithArg(CMD_SET_ALERT_UPPER,
-                             h2VolPercentToTicks(h2VolPercent, _scaleFactor));
+  return _setAlertThreshold(CMD_SET_ALERT_UPPER, h2VolPercent);
 }
 
 STC42A_Status STC42A::setAlertLowerThreshold(float h2VolPercent) {
-  return _sendCommandWithArg(CMD_SET_ALERT_LOWER,
-                             h2VolPercentToTicks(h2VolPercent, _scaleFactor));
+  return _setAlertThreshold(CMD_SET_ALERT_LOWER, h2VolPercent);
 }
 
 STC42A_Status STC42A::disableAlerts() {
@@ -171,6 +194,8 @@ STC42A_Status STC42A::disableAlerts() {
 // Calibration
 // ---------------------------------------------------------------------------
 STC42A_Status STC42A::performForcedRecalibration(float referenceVolPercent) {
+  // Limit to the sensor's measuring range: the result is written to EEPROM.
+  if (!inRange(referenceVolPercent, 0.0f, 40.0f)) return STC42A_ERR_BAD_ARG;
   return _sendCommandWithArg(CMD_FORCED_RECALIBRATION,
                              h2VolPercentToTicks(referenceVolPercent, _scaleFactor));
 }
@@ -197,7 +222,7 @@ STC42A_Status STC42A::exitSleepMode() {
   _wire->write((uint8_t)(CMD_EXIT_SLEEP >> 8));
   _wire->write((uint8_t)(CMD_EXIT_SLEEP & 0xFF));
   _wire->endTransmission();
-  delay(20);  // tSR: up to 20 ms until the sensor is ready
+  delay(21);  // tSR: up to 20 ms until ready (+1: delay() may end a tick early)
   return STC42A_OK;
 }
 
@@ -319,7 +344,9 @@ STC42A_Status STC42A::_sendCommand(uint16_t cmd) {
   _wire->beginTransmission(_address);
   _wire->write((uint8_t)(cmd >> 8));
   _wire->write((uint8_t)(cmd & 0xFF));
-  return (_wire->endTransmission() == 0) ? STC42A_OK : STC42A_ERR_I2C_WRITE;
+  if (_wire->endTransmission() != 0) return STC42A_ERR_I2C_WRITE;
+  delayMicroseconds(COMMAND_TIME_US);
+  return STC42A_OK;
 }
 
 STC42A_Status STC42A::_sendCommandWithArg(uint16_t cmd, uint16_t arg) {
@@ -330,11 +357,28 @@ STC42A_Status STC42A::_sendCommandWithArg(uint16_t cmd, uint16_t arg) {
   _wire->write(argBytes[0]);
   _wire->write(argBytes[1]);
   _wire->write(crc8(argBytes, 2));
-  return (_wire->endTransmission() == 0) ? STC42A_OK : STC42A_ERR_I2C_WRITE;
+  if (_wire->endTransmission() != 0) return STC42A_ERR_I2C_WRITE;
+  delayMicroseconds(COMMAND_TIME_US);
+  return STC42A_OK;
+}
+
+STC42A_Status STC42A::_setAlertThreshold(uint16_t cmd, float h2VolPercent) {
+  // Raw 0x0000 switches the test off, whereas 0 vol% would convert to 16384.
+  if (h2VolPercent == 0.0f) return _sendCommandWithArg(cmd, 0x0000);
+
+  // Reject values that cannot be encoded, including any that would become raw 0
+  // and silently disable the alarm.
+  float lowest  = h2TicksToVolPercent(1, _scaleFactor);
+  float highest = h2TicksToVolPercent(65535, _scaleFactor);
+  if (!inRange(h2VolPercent, lowest, highest)) return STC42A_ERR_BAD_ARG;
+  return _sendCommandWithArg(cmd, h2VolPercentToTicks(h2VolPercent, _scaleFactor));
 }
 
 STC42A_Status STC42A::_readWords(uint16_t *words, uint8_t count) {
   uint8_t numBytes = count * 3;
+  // Some cores (e.g. mbed RP2040) append to the RX buffer, so bytes left over
+  // from an aborted read would shift every later frame. Always start empty.
+  while (_wire->available() > 0) _wire->read();
   uint8_t received = _wire->requestFrom(_address, numBytes);
   if (received == 0) {
     return STC42A_ERR_NO_DATA;  // address NACK -> no data / sensor busy

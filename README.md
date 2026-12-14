@@ -194,6 +194,10 @@ bool begin(TwoWire &wire = Wire);
 Binds the driver to an I²C bus and probes the sensor by reading its product
 number. **Call `Wire.begin(SDA, SCL)` first** (the XIAO I²C pads; or your board's own pins).
 
+It first wakes the sensor, leaves low-power mode and **stops any running
+measurement**, because the sensor does not answer the probe while measuring. This
+lets it find a sensor that kept running through an MCU-only reset.
+
 - **Returns:** `true` if an STC42A responded with the expected product ID
   (`0x080301xx`), `false` otherwise.
 
@@ -211,12 +215,13 @@ if (!sensor.begin(Wire)) {
 #### `startContinuousMeasurement()`
 
 ```cpp
-STC42A_Status startContinuousMeasurement(uint16_t intervalMs = 1000);
+STC42A_Status startContinuousMeasurement(uint32_t intervalMs = 1000);
 ```
 
 Starts autonomous periodic measurement. `intervalMs` is the sampling period in
-milliseconds, **1000–65535**. Values below 1000 are clamped to 1000 (the
-datasheet lower limit). Configure compensation **before** calling this.
+milliseconds, **1000–65535** (the datasheet limits); values outside that range are
+clamped. Configure compensation **before** calling this. The call blocks for ~80 ms,
+because the sensor accepts no commands while a measurement is starting.
 
 > Sampling intervals other than the default 1000 ms may affect accuracy and/or
 > sensor lifetime (datasheet §2.8).
@@ -348,7 +353,8 @@ Switches to manual RH compensation (default 0 %RH until set).
 STC42A_Status setHumidity(float relativeHumidity);  // %RH, command 0xE00B
 ```
 
-Writes the relative humidity used for compensation.
+Writes the relative humidity used for compensation. NaN or values outside
+−6…119 %RH return `STC42A_ERR_BAD_ARG`; the sensor clips the rest to 0–100 %RH.
 
 ```cpp
 sensor.enableManualHumidityCompensation();
@@ -371,6 +377,9 @@ compensation always uses the internal sensor.
 STC42A_Status setTemperature(float temperatureC);  // °C, command 0xE000
 ```
 
+NaN or values outside −45…130 °C return `STC42A_ERR_BAD_ARG`; the sensor clips the
+rest to −42.5…+107.5 °C.
+
 ```cpp
 sensor.enableManualTemperatureCompensation();
 sensor.setTemperature(25.0f);   // 25 °C
@@ -391,8 +400,9 @@ Enables manual pressure compensation (default 0 hPa; the sensor assumes
 STC42A_Status setPressure(float pressureHpa);  // hPa, command 0xE016
 ```
 
-Writes the ambient pressure used for density compensation. Internally clipped to
-the valid 500–1200 hPa range by the sensor.
+Writes the ambient pressure used for density compensation. NaN or values outside
+the valid **500–1200 hPa** range return `STC42A_ERR_BAD_ARG` and are not sent. Note
+the unit: hPa, not Pa.
 
 ```cpp
 sensor.enablePressureCompensation();
@@ -425,7 +435,10 @@ with `startContinuousMeasurement()`.
 STC42A_Status exitLowPowerMode();  // command 0x3F11
 ```
 
-Leaves low-power mode (e.g. to take a normal data-producing measurement).
+Leaves low-power mode (e.g. to take a normal data-producing measurement). The
+datasheet does not say that this stops the measurement, so call
+`stopMeasurement()` next: starting, re-arming and compensation commands are not
+executed while measuring.
 
 #### `setAlertUpperThreshold()`
 
@@ -434,7 +447,9 @@ STC42A_Status setAlertUpperThreshold(float h2VolPercent);  // command 0x2787
 ```
 
 Sets the upper H₂ alert threshold in **vol%**. A value of 0 disables the upper
-test (the default). The vol%→ticks conversion uses the current scale factor.
+test (the default). The vol%→ticks conversion uses the current scale factor. Values
+that cannot be encoded (outside about −20…60 vol% at SF 40) return
+`STC42A_ERR_BAD_ARG`.
 
 ```cpp
 sensor.setAlertUpperThreshold(2.0f);   // alarm above +2 vol% H2
@@ -462,7 +477,8 @@ Clears both thresholds to `0x0000`, disabling the alarm function.
 
 > The alarm is cleared by issuing a new `startContinuousMeasurement()` /
 > `startSingleMeasurement()` command. All status error flags (except the
-> baseline *warning*) also trigger the alarm pin.
+> baseline *warning*) also trigger the alarm pin, so check `m.status` before
+> treating an interrupt as a hydrogen alert.
 
 **INTR pin handling** (see `examples/STC42A_LowPowerAlert`):
 
@@ -483,13 +499,22 @@ STC42A_Status performForcedRecalibration(float referenceVolPercent = 0.0f);  // 
 Corrects the sensor offset to a known reference concentration (typically clean
 air, **0 vol% H₂**) after soldering/handling. Write correct RH/T/P and start a
 measurement first, with stable ambient conditions. The correction is stored in
-EEPROM and survives power cycles; it takes effect on the next measurement.
+EEPROM and survives power cycles; it takes effect on the next measurement. A
+reference outside 0–40 vol% returns `STC42A_ERR_BAD_ARG`.
+
+> **⚠ Warning:** Only run this in known hydrogen-free air (or at the stated
+> reference). With H₂ present it stores a wrong zero point, and later readings stay
+> too low until you recalibrate.
 
 ```cpp
 sensor.useSHTCompensation();
+sensor.enablePressureCompensation();
+sensor.setPressure(1013.0f);              // your actual ambient pressure in hPa
 sensor.startContinuousMeasurement(1000);
 delay(1200);                              // let a measurement complete
-sensor.performForcedRecalibration(0.0f);  // declare "this is 0 vol% H2"
+if (sensor.performForcedRecalibration(0.0f) != STC42A_OK) {  // "this is 0 vol% H2"
+  Serial.println("FRC failed");
+}
 ```
 
 #### `enableAutomaticSelfCalibration()`
@@ -696,7 +721,7 @@ if (m.status & STC42A_STATUS_VDD_ERROR) {
 | `STC42A_ERR_I2C_READ` | Fewer bytes received than expected |
 | `STC42A_ERR_CRC` | CRC mismatch on a received word |
 | `STC42A_ERR_NO_DATA` | No measurement data available yet (read NACKed) |
-| `STC42A_ERR_BAD_ARG` | Argument out of range |
+| `STC42A_ERR_BAD_ARG` | Argument out of range or NaN; nothing was sent |
 
 Use `STC42A::errorToString(status)` for a human-readable description.
 
@@ -727,8 +752,10 @@ temperature, relative humidity, pressure, status, scale factor.**
 - **Configure compensation before starting a measurement.** RH/T/P set the
   baseline for the H₂ calculation.
 - **`readMeasurement()` returns `STC42A_ERR_NO_DATA` until a sample is ready.**
-  In continuous mode at 1 Hz, poll and ignore `NO_DATA`, or pace your loop to the
-  interval. This is normal, not an error.
+  In continuous mode at 1 Hz, poll and retry on `NO_DATA`, or pace your loop to the
+  interval. This is normal for up to a few intervals. If it lasts longer, treat it
+  as a fault: the sensor has probably reset, so configure compensation and start
+  again (see `examples/STC42A_Continuous`).
 - **First reading after power-up:** RH defaults to 0 %RH and P to 1013 hPa. For
   spec accuracy, configure compensation (and run an FRC in clean air after
   soldering) before trusting the H₂ value.

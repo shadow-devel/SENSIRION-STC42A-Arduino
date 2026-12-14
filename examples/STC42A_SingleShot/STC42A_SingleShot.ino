@@ -21,7 +21,8 @@ STC42A sensor;
 
 void setup() {
   Serial.begin(115200);
-  while (!Serial) {}
+  // Wait up to 3 s for USB serial, then carry on so it also runs without a PC.
+  for (uint32_t t0 = millis(); !Serial && millis() - t0 < 3000;) delay(10);
 
   Wire.begin(SDA, SCL);  // XIAO I2C: D4=SDA, D5=SCL
   Wire.setClock(100000);
@@ -32,9 +33,13 @@ void setup() {
   }
 
   // Use the on-board SHT41A-AD1B for RH/T compensation.
-  sensor.useSHTCompensation();
-  sensor.enablePressureCompensation();
-  sensor.setPressure(1013.0f);
+  STC42A_Status status = sensor.useSHTCompensation();
+  if (status == STC42A_OK) status = sensor.enablePressureCompensation();
+  if (status == STC42A_OK) status = sensor.setPressure(1013.0f);
+  if (status != STC42A_OK) {
+    Serial.print("Compensation setup failed, readings may be biased: ");
+    Serial.println(STC42A::errorToString(status));
+  }
 }
 
 void loop() {

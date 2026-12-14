@@ -156,11 +156,11 @@ Filled in by [`readMeasurement()`](#readmeasurement) and
 | Field | Type | Description |
 |-------|------|-------------|
 | `h2` | `float` | H₂ concentration in **vol%** |
-| `temperature` | `float` | Internal temperature in **°C** |
+| `temperature` | `float` | T used for absolute-humidity compensation in **°C**: the SHT41A-AD1B value, the last `setTemperature()` value, or the internal sensor by default |
 | `humidity` | `float` | RH used for compensation in **%RH** |
 | `pressure` | `float` | Pressure used for compensation in **hPa** |
 | `status` | `uint16_t` | Raw status word (see [Status Word Reference](#status-word-reference)) |
-| `scaleFactor` | `uint16_t` | Raw scale factor (SF), bits 0–11 |
+| `scaleFactor` | `uint16_t` | Raw scale factor (SF), bits 0–11. If 0, `h2` was computed with the last known SF |
 
 ### `STC42A_Status`
 
@@ -416,9 +416,14 @@ sensor.setPressure(1013.0f);
 
 ### Low-Power Mode & Alerts
 
-In low-power mode the sensor samples autonomously at very low current and pulls
+In low-power mode the sensor samples autonomously at low current and pulls
 the **INTR pin LOW** when the concentration crosses a threshold. There is **no
 data output** in this mode — the INTR pin is the only signal.
+
+> **Current depends on the sampling interval.** The datasheet gives 7 µA at 0.03 Hz
+> (about every 33 s) and 21 µA at 0.1 Hz (every 10 s). The examples sample every
+> second, which detects H₂ sooner but uses much more; the datasheet gives no
+> low-power figure for 1 Hz.
 
 #### `enableLowPowerMode()`
 
@@ -605,11 +610,15 @@ Serial.println(pn, HEX);   // "8030103"
 STC42A_Status readProductInfo(uint32_t &productNumber, uint64_t &serialNumber);
 ```
 
-Reads both the 32-bit product number and the 64-bit unique serial number.
+Reads both the 32-bit product number and the 64-bit unique serial number. The serial
+number holds **8 ASCII characters**, the first in the top byte; print it as text, not
+as a hex number (see `printSerialNumber()` in the examples).
 
 ```cpp
 uint32_t pn; uint64_t sn;
-sensor.readProductInfo(pn, sn);
+if (sensor.readProductInfo(pn, sn) == STC42A_OK) {
+  for (int s = 56; s >= 0; s -= 8) Serial.print((char)(sn >> s));  // e.g. "12345678"
+}
 ```
 
 #### `readSHTSerialNumber()`

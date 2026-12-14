@@ -10,7 +10,7 @@
  *
  * Expected Serial Monitor output (115200 baud), once per second:
  *
- *   STC42A found. Product 0x08030103  Serial 0x0000A1B2C3D4E5F6
+ *   STC42A found. Product 0x08030103  Serial 12345678
  *   H2: 0.02 vol%  T: 24.86 C  RH: 41.3 %  P: 1013 hPa  status: 0x0000
  *   H2: 0.01 vol%  T: 24.88 C  RH: 41.2 %  P: 1013 hPa  status: 0x0000
  *   ...
@@ -61,12 +61,15 @@ void setup() {
 
   uint32_t product;
   uint64_t serial;
-  sensor.readProductInfo(product, serial);
-  Serial.print("STC42A found. Product 0x");
-  Serial.print(product, HEX);
-  Serial.print("  Serial 0x");
-  printHex64(serial);
-  Serial.println();
+  if (sensor.readProductInfo(product, serial) == STC42A_OK) {
+    Serial.print("STC42A found. Product 0x");
+    Serial.print(product, HEX);
+    Serial.print("  Serial ");
+    printSerialNumber(serial);
+    Serial.println();
+  } else {
+    Serial.println("STC42A found, but reading its product info failed.");
+  }
 
   startSensor();
 }
@@ -112,9 +115,11 @@ void loop() {
   delay(INTERVAL_MS);  // match the sampling interval
 }
 
-// Helper: print a 64-bit value as 16 hex digits (Serial.print can't do 64-bit).
-void printHex64(uint64_t value) {
-  for (int shift = 60; shift >= 0; shift -= 4) {
-    Serial.print((int)((value >> shift) & 0xF), HEX);
+// Helper: the 64-bit serial number holds 8 ASCII characters, first one on top.
+void printSerialNumber(uint64_t value) {
+  for (int shift = 56; shift >= 0; shift -= 8) {
+    char c = (char)((value >> shift) & 0xFF);
+    if (c == 0) continue;  // unused position
+    Serial.print((c >= 32 && c < 127) ? c : '?');
   }
 }

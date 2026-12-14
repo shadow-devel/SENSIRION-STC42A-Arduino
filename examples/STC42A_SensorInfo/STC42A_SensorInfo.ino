@@ -14,7 +14,7 @@
  * Expected Serial Monitor output:
  *
  *   STC42A product number : 0x08030103
- *   STC42A serial number  : 0x0000A1B2C3D4E5F6
+ *   STC42A serial number  : 12345678
  *   SHT41A-AD1B serial    : 0x1234ABCD
  *   ASC enabled (default).
  *   FRC skipped (set RUN_FRC to 1 to recalibrate in clean air).
@@ -48,12 +48,15 @@ void setup() {
   // --- Identity ---
   uint32_t product;
   uint64_t serial;
-  sensor.readProductInfo(product, serial);
-  Serial.print("STC42A product number : 0x");
-  Serial.println(product, HEX);
-  Serial.print("STC42A serial number  : 0x");
-  printHex64(serial);
-  Serial.println();
+  if (sensor.readProductInfo(product, serial) == STC42A_OK) {
+    Serial.print("STC42A product number : 0x");
+    Serial.println(product, HEX);
+    Serial.print("STC42A serial number  : ");
+    printSerialNumber(serial);
+    Serial.println();
+  } else {
+    Serial.println("Reading the STC42A product info failed.");
+  }
 
   uint32_t shtSerial;
   if (sensor.readSHTSerialNumber(shtSerial) == STC42A_OK) {
@@ -122,8 +125,11 @@ void printStatusFlags(uint16_t status) {
   if (status & STC42A_STATUS_BASELINE_WARN)  Serial.println("  - baseline outside warning limits (replace soon)");
 }
 
-void printHex64(uint64_t value) {
-  for (int shift = 60; shift >= 0; shift -= 4) {
-    Serial.print((int)((value >> shift) & 0xF), HEX);
+// Helper: the 64-bit serial number holds 8 ASCII characters, first one on top.
+void printSerialNumber(uint64_t value) {
+  for (int shift = 56; shift >= 0; shift -= 8) {
+    char c = (char)((value >> shift) & 0xFF);
+    if (c == 0) continue;  // unused position
+    Serial.print((c >= 32 && c < 127) ? c : '?');
   }
 }

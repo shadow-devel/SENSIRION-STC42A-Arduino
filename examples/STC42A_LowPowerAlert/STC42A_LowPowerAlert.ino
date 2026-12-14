@@ -2,7 +2,7 @@
  * STC42A_LowPowerAlert.ino
  *
  * Low-power autonomous monitoring with a hardware interrupt. The STC42A samples
- * on its own at very low current and pulls the INTR pin LOW when the H2
+ * on its own at low current and pulls the INTR pin LOW when the H2
  * concentration crosses a configured threshold - waking the microcontroller.
  *
  * In low-power mode there is NO data output; the sensor only signals threshold
@@ -28,6 +28,13 @@ STC42A sensor;
 
 const int INTR_PIN = D2;   // XIAO D2 pad (any free GPIO can serve as an interrupt)
 const float H2_LIMIT = 2.0f;  // upper alert threshold, vol% H2
+
+// Current depends on how often it samples: the datasheet gives 7 uA at
+// 0.03 Hz (about every 33 s) and 21 uA at 0.1 Hz (every 10 s). Sampling every second
+// detects H2 sooner but uses much more. The datasheet gives no figure for that.
+// Intervals other than 1000 ms may also affect accuracy and sensor lifetime.
+const uint32_t SAMPLE_INTERVAL_MS = 1000;
+
 volatile bool alertFlag = false;
 bool armed = false;
 
@@ -58,7 +65,7 @@ bool armMonitoring() {
   // 3) Start measuring. This clears the alarm: the INTR pin goes HIGH, then LOW
   //    on a threshold cross.
   alertFlag = false;
-  if (status == STC42A_OK) status = sensor.startContinuousMeasurement(1000);
+  if (status == STC42A_OK) status = sensor.startContinuousMeasurement(SAMPLE_INTERVAL_MS);
 
   if (status != STC42A_OK) {
     Serial.print("Arming failed, will retry: ");

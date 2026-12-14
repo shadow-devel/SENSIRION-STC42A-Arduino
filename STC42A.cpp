@@ -100,6 +100,7 @@ STC42A_Status STC42A::readMeasurement(STC42A_Measurement &m) {
   if (status != STC42A_OK) return status;
 
   m.scaleFactor = w[5] & 0x0FFF;  // SF is carried in bits 0..11
+  // Fall back to the last known SF if the sensor reports 0 (see scaleFactor).
   float sf = (m.scaleFactor != 0) ? (float)m.scaleFactor : _scaleFactor;
   _scaleFactor = sf;  // cache the live SF for later input conversions
 
@@ -258,7 +259,7 @@ STC42A_Status STC42A::readProductNumber(uint32_t &productNumber) {
 
 STC42A_Status STC42A::readSHTSerialNumber(uint32_t &serialNumber) {
   uint16_t w[2];
-  STC42A_Status status = _readCommand(CMD_GET_SHT_SERIAL, w, 2, 13);
+  STC42A_Status status = _readCommand(CMD_GET_SHT_SERIAL, w, 2, 20);  // ~13 ms typ.
   if (status != STC42A_OK) return status;
   serialNumber = ((uint32_t)w[0] << 16) | w[1];
   return STC42A_OK;

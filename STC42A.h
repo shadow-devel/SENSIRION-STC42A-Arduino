@@ -75,11 +75,14 @@ enum STC42A_Status : uint8_t {
 // ---------------------------------------------------------------------------
 struct STC42A_Measurement {
   float    h2;           // H2 concentration [vol%]
-  float    temperature;  // internal temperature used for compensation [degC]
+  float    temperature;  // T used for absolute-humidity compensation [degC]: the SHT
+                         // value, the last setTemperature() value, or (default)
+                         // the internal sensor
   float    humidity;     // relative humidity used for compensation [%RH]
   float    pressure;     // pressure used for compensation [hPa]
   uint16_t status;       // raw status word (see STC42A_STATUS_* masks)
-  uint16_t scaleFactor;  // raw scale factor (SF), bits 0..11
+  uint16_t scaleFactor;  // raw scale factor (SF), bits 0..11. If 0, h2 was
+                         // computed with the last known SF instead
 };
 
 class STC42A {
@@ -147,6 +150,7 @@ class STC42A {
 
   // ---- Sensor information (Sections 3.4.11 / 3.4.12) ----
   STC42A_Status readProductNumber(uint32_t &productNumber);
+  // serialNumber holds 8 ASCII characters, first character in the top byte.
   STC42A_Status readProductInfo(uint32_t &productNumber, uint64_t &serialNumber);
   STC42A_Status readSHTSerialNumber(uint32_t &serialNumber);
 
